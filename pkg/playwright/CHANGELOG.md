@@ -1,5 +1,11 @@
 # @urnerys/playwright
 
+## 0.5.0
+
+### Minor Changes
+
+- **Report the branch and change request when creating builds** ([#25](https://github.com/urnerys/urnerys-sdk-javascript/pull/25)) - Urnerys carries approvals over from earlier builds of the same change request, or of the same branch. The reporter detects both on GitHub Actions. Set them with the new `branch` and `changeRequest` options, or with `URNERYS_BRANCH` and `URNERYS_CHANGE_REQUEST`, to override the detected values or to report them elsewhere.
+
 ## 0.4.0
 
 ### Minor Changes
