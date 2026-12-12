@@ -5,43 +5,76 @@ export function githubBuildId(): string | undefined {
   return GITHUB_RUN_ID && GITHUB_RUN_ATTEMPT ? `github-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}` : undefined;
 }
 
-export function githubCommit(): string | undefined {
-  return process.env.GITHUB_SHA;
+interface GithubOrigin {
+  commit?: string;
+  branch?: string;
+  changeRequest?: string;
 }
 
-function isPullRequestEvent(): boolean {
-  const { GITHUB_EVENT_NAME } = process.env;
-  return GITHUB_EVENT_NAME === "pull_request" || GITHUB_EVENT_NAME === "pull_request_target";
+const VERCEL_DEPLOYMENT_EVENT_PREFIX = "vercel.deployment.";
+
+export function githubOrigin(): GithubOrigin {
+  const { GITHUB_EVENT_NAME, GITHUB_SHA, GITHUB_HEAD_REF, GITHUB_REF_NAME, GITHUB_REF_TYPE } = process.env;
+  const commit = GITHUB_SHA || undefined;
+
+  switch (GITHUB_EVENT_NAME) {
+    /*
+     * `GITHUB_REF_NAME` is the merge ref (e.g. `42/merge`), not the branch.
+     */
+    case "pull_request":
+    case "pull_request_target": {
+      const event = readEvent() as { pull_request?: { number?: unknown } } | undefined;
+      const number = event?.pull_request?.number;
+      return {
+        commit,
+        branch: GITHUB_HEAD_REF || undefined,
+        changeRequest: typeof number === "number" ? String(number) : undefined,
+      };
+    }
+
+    /*
+     * GitHub runs these workflows on the default branch, whatever the dispatch is about, so the branch only comes from
+     * a payload whose shape is known.
+     */
+    case "repository_dispatch": {
+      return vercelDeploymentOrigin(readEvent()) ?? { commit };
+    }
+
+    default: {
+      return { commit, branch: GITHUB_REF_TYPE === "branch" ? GITHUB_REF_NAME || undefined : undefined };
+    }
+  }
 }
 
 /*
- * On pull request events, `GITHUB_REF_NAME` is the merge ref (e.g. `42/merge`), not the branch.
+ * Payload schema: https://github.com/vercel/repository-dispatch/blob/main/packages/repository-dispatch/src/data/common.ts
  */
-export function githubBranch(): string | undefined {
-  const { GITHUB_HEAD_REF, GITHUB_REF_NAME, GITHUB_REF_TYPE } = process.env;
-  if (isPullRequestEvent()) {
-    return GITHUB_HEAD_REF || undefined;
-  }
-
-  if (GITHUB_REF_TYPE !== "branch") {
+function vercelDeploymentOrigin(event: unknown): GithubOrigin | undefined {
+  const { action, client_payload } = (event ?? {}) as {
+    action?: unknown;
+    client_payload?: { git?: { sha?: unknown; ref?: unknown } };
+  };
+  if (typeof action !== "string" || !action.startsWith(VERCEL_DEPLOYMENT_EVENT_PREFIX)) {
     return undefined;
   }
 
-  return GITHUB_REF_NAME || undefined;
+  const { sha, ref } = client_payload?.git ?? {};
+  return {
+    commit: typeof sha === "string" && sha ? sha : undefined,
+    branch: typeof ref === "string" ? ref.replace(/^refs\/heads\//, "") || undefined : undefined,
+  };
 }
 
-export function githubChangeRequest(): string | undefined {
+function readEvent(): unknown {
   const { GITHUB_EVENT_PATH } = process.env;
-  if (!isPullRequestEvent() || !GITHUB_EVENT_PATH) {
+  if (!GITHUB_EVENT_PATH) {
     return undefined;
   }
 
   try {
-    const event = JSON.parse(fs.readFileSync(GITHUB_EVENT_PATH, "utf8")) as { pull_request?: { number?: unknown } };
-    const number = event.pull_request?.number;
-    return typeof number === "number" ? String(number) : undefined;
+    return JSON.parse(fs.readFileSync(GITHUB_EVENT_PATH, "utf8"));
   } catch (e) {
-    console.warn(`[urnerys] Failed to read the pull request number from ${GITHUB_EVENT_PATH}:`, (e as Error).message);
+    console.warn(`[urnerys] Failed to read the GitHub event from ${GITHUB_EVENT_PATH}:`, (e as Error).message);
     return undefined;
   }
 }

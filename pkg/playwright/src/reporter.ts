@@ -6,7 +6,7 @@ import path from "node:path";
 import type { FullConfig, FullResult, Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 
 import { ArtifactsNotEnabledError, linkArtifactImages, uploadArtifact, uploadArtifactFile } from "./artifact.js";
-import { fetchGithubOidcToken, githubBranch, githubBuildId, githubChangeRequest, githubCommit } from "./github.js";
+import { fetchGithubOidcToken, githubBuildId, githubOrigin } from "./github.js";
 import { METADATA_CONTENT_TYPE, type RealizationAttributes, type ScreenshotMetadata } from "./protocol.js";
 import { htmlReportFolder } from "./report.js";
 
@@ -34,7 +34,8 @@ export interface UrnerysReporterOptions {
 
   /**
    * Branch the build belongs to, without a `refs/heads/` prefix. Defaults to `URNERYS_BRANCH`, then the branch that
-   * GitHub Actions reports. Omitted when none of these is set.
+   * GitHub Actions reports, or that Vercel reports in a `vercel.deployment.*` repository dispatch event. Omitted when
+   * none of these is set.
    */
   branch?: string;
 
@@ -548,11 +549,12 @@ class UrnerysReporter implements Reporter {
    * The API rejects empty strings, so empty values count as not set.
    */
   private buildOrigin(): BuildOrigin {
+    const github = githubOrigin();
     return {
-      commit: githubCommit(),
-      branch: this.options.branch || process.env.URNERYS_BRANCH || githubBranch() || undefined,
+      commit: github.commit,
+      branch: this.options.branch || process.env.URNERYS_BRANCH || github.branch || undefined,
       changeRequest:
-        this.options.changeRequest || process.env.URNERYS_CHANGE_REQUEST || githubChangeRequest() || undefined,
+        this.options.changeRequest || process.env.URNERYS_CHANGE_REQUEST || github.changeRequest || undefined,
     };
   }
 
