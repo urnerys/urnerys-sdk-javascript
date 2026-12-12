@@ -6,7 +6,7 @@ import path from "node:path";
 import type { FullConfig, FullResult, Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 
 import { ArtifactsNotEnabledError, linkArtifactImages, uploadArtifact, uploadArtifactFile } from "./artifact.js";
-import { fetchGithubOidcToken, githubBuildId, githubCommit } from "./github.js";
+import { fetchGithubOidcToken, githubBranch, githubBuildId, githubChangeRequest, githubCommit } from "./github.js";
 import { METADATA_CONTENT_TYPE, type RealizationAttributes, type ScreenshotMetadata } from "./protocol.js";
 import { htmlReportFolder } from "./report.js";
 
@@ -31,6 +31,19 @@ export interface UrnerysReporterOptions {
    * Baseline to check against or promote to. Defaults to `production`.
    */
   baseline?: string;
+
+  /**
+   * Branch the build belongs to, without a `refs/heads/` prefix. Defaults to `URNERYS_BRANCH`, then the branch that
+   * GitHub Actions reports. Omitted when none of these is set.
+   */
+  branch?: string;
+
+  /**
+   * Pull request, merge request, or other change the build belongs to, e.g. `"42"`. Urnerys carries approvals over
+   * from earlier builds of the same change request, or of the same branch when there is none. Defaults to
+   * `URNERYS_CHANGE_REQUEST`, then the pull request that GitHub Actions reports. Omitted when none of these is set.
+   */
+  changeRequest?: string;
 
   /**
    * Upload of the report of the Playwright HTML reporter to the build once the run is done. Enabled by default, `false`
@@ -185,7 +198,19 @@ async function exchangeToken(host: string, subjectToken: string): Promise<Access
   };
 }
 
-async function createBuild(host: string, project: string, token: string, build: string): Promise<void> {
+interface BuildOrigin {
+  commit?: string;
+  branch?: string;
+  changeRequest?: string;
+}
+
+async function createBuild(
+  host: string,
+  project: string,
+  token: string,
+  build: string,
+  origin: BuildOrigin,
+): Promise<void> {
   const response = await fetch(`https://${host}/api/v1/projects/${project}/builds`, {
     method: "POST",
     headers: {
@@ -194,7 +219,7 @@ async function createBuild(host: string, project: string, token: string, build: 
     },
     body: JSON.stringify({
       id: build,
-      build: { origin: { commit: githubCommit() } },
+      build: { origin },
     }),
   });
 
@@ -513,10 +538,22 @@ class UrnerysReporter implements Reporter {
     const build = existingBuild ?? githubBuildId() ?? randomUUID().replaceAll("-", "").substring(0, 13);
 
     if (!existingBuild) {
-      await createBuild(this.host, this.options.project, await token(), build);
+      await createBuild(this.host, this.options.project, await token(), build, this.buildOrigin());
     }
 
     return { token, build };
+  }
+
+  /*
+   * The API rejects empty strings, so empty values count as not set.
+   */
+  private buildOrigin(): BuildOrigin {
+    return {
+      commit: githubCommit(),
+      branch: this.options.branch || process.env.URNERYS_BRANCH || githubBranch() || undefined,
+      changeRequest:
+        this.options.changeRequest || process.env.URNERYS_CHANGE_REQUEST || githubChangeRequest() || undefined,
+    };
   }
 
   /*
