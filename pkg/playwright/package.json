@@ -1,6 +1,6 @@
 {
   "name": "@urnerys/playwright",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Playwright reporter that uploads screenshots to Urnerys",
   "type": "module",
   "repository": {
