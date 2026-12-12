@@ -23,12 +23,14 @@ export interface UrnerysReporterOptions {
 
   /**
    * What to do with the build once all images are uploaded: `check` creates a check against the baseline,
-   * `promote` makes the build the new baseline. The build is left as is when omitted.
+   * `promote` makes the build the new baseline. Both require `baseline`. The build is left as is when omitted.
    */
   mode?: "check" | "promote";
 
   /**
-   * Baseline to check against or promote to. Defaults to `production`.
+   * Baseline that the build is checked against or promoted to, e.g. `production`. Also set it when the build is
+   * checked elsewhere, e.g. by a separate GitHub Action: Urnerys then compares each image against the baseline as soon
+   * as it is uploaded, so that the check finds the comparisons already done. At most 255 characters.
    */
   baseline?: string;
 
@@ -101,6 +103,8 @@ interface AccessToken {
  * Long enough for a request that starts with a token close to expiry to reach the server in time.
  */
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
+
+const MAX_BASELINE_NAME_LENGTH = 255;
 
 interface Screenshot extends ScreenshotMetadata {
   body: Buffer;
@@ -232,7 +236,7 @@ async function createBuild(
 class UrnerysReporter implements Reporter {
   private host: string;
 
-  private baseline: string;
+  private baseline: string | undefined;
 
   private session!: Promise<Session | undefined>;
 
@@ -274,7 +278,18 @@ class UrnerysReporter implements Reporter {
 
   constructor(private options: UrnerysReporterOptions & PlaywrightReporterOptions) {
     this.host = options.host ?? process.env.URNERYS_HOST ?? "app.urnerys.dev";
-    this.baseline = options.baseline ?? "production";
+    this.baseline = options.baseline || undefined;
+
+    if (options.mode && !this.baseline) {
+      throw new Error(`[urnerys] The baseline option is required with mode "${options.mode}"`);
+    }
+
+    /*
+     * The server rejects image uploads with a longer baseline, so all of them would fail.
+     */
+    if (this.baseline && this.baseline.length > MAX_BASELINE_NAME_LENGTH) {
+      throw new Error(`[urnerys] The baseline option must have at most ${MAX_BASELINE_NAME_LENGTH} characters`);
+    }
     this.tracePrefix = options.traces === false ? undefined : (options.traces?.prefix ?? "trace-");
   }
 
@@ -343,7 +358,7 @@ class UrnerysReporter implements Reporter {
     await Promise.all(this.uploads);
 
     const session = await this.session;
-    if (!session || !this.options.mode) {
+    if (!session || !this.options.mode || !this.baseline) {
       return;
     }
 
@@ -592,6 +607,9 @@ class UrnerysReporter implements Reporter {
     formData.set("snapshot", snapshot);
     formData.set("formula", formula);
     formData.set("payload", new File([new Uint8Array(body)], "screenshot.png", { type: "image/png" }));
+    if (this.baseline) {
+      formData.set("baseline", this.baseline);
+    }
 
     try {
       const response = await fetch(
