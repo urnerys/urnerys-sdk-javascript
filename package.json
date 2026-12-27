@@ -7,7 +7,7 @@
     "typecheck": "pnpm --recursive run typecheck"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.3",
+    "@changesets/cli": "^3.2.0",
     "@changesets/get-github-info": "^1.0.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
